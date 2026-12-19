@@ -95,15 +95,21 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\check.ps1
 npm.cmd --prefix widget install --no-audit --no-fund
 npm.cmd --prefix frontend run build
 npm.cmd --prefix widget run build -- --base /widget/
+npm.cmd --prefix admin test
+npm.cmd --prefix admin run build
 .\.venv\Scripts\python.exe -B -m scripts.prepare_deployment
 $Release = Get-ChildItem .\data\deploy\auttar-demo-*.zip | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 $Release.FullName
 Get-FileHash -LiteralPath $Release.FullName -Algorithm SHA256
 ```
 
-The resulting ignored archive contains allowed application source, static
-builds, deployment configurations, the public E5 snapshot and a fresh SQLite
-database with its matching publication records. The local chat and crawl
+The admin portal reuses the widget's installed tools and builds with the base
+`/admin/`; packaging stops if it was built for another path. The resulting
+ignored archive contains allowed application source, the chat, widget and admin
+static builds, deployment configurations, the public development benchmark
+(the team sheet and its labelled supplement), the public E5 snapshot and a fresh
+SQLite database with its matching publication records. A sealed benchmark is
+never packaged. The local chat and crawl
 database, personal AWS configuration and environment secrets are excluded.
 Keep the archive private and transfer it over SSH. The original snapshot
 remains in team S3 for recovery. Save the release commit and archive SHA-256.
@@ -289,6 +295,27 @@ sudo systemctl status auttar --no-pager
 curl -fsS http://127.0.0.1:8010/v1/health
 ```
 
+Create the first admin portal account on the server. There is no default
+account or password. The command asks for a password of at least 12
+characters twice, without echoing it, and stores only its scrypt hash in
+`/opt/auttar/data/admin.db`:
+
+```bash
+cd /opt/auttar
+sudo -u auttar /opt/auttar/.venv/bin/python -B -m backend.app.admin.cli create-user YOUR_ADMIN_NAME
+```
+
+Create one account per person; benchmark correctness needs two different raters.
+The portal's databases (`admin.db`, `telemetry.db`, `evaluation.db`) sit in
+`/opt/auttar/data` next to the chat database. Telemetry holds outcome codes,
+timings and labels, never question or answer text. Optional additions to
+`/etc/auttar.env`: `AUTTAR_ENVIRONMENT=production` (labels the portal and forces
+the Secure cookie flag, which is also set automatically behind HTTPS Nginx),
+`AUTTAR_RELEASE` (release label recorded on benchmark runs) and
+`AUTTAR_SEALED_BENCHMARK_PATH` (a server-only JSONL file readable by the
+`auttar` user, for example under `/etc/auttar/`; never under `/home`, which
+the service cannot read). Restart the service after changing the file.
+
 If startup fails, inspect fixed diagnostics with
 `sudo journalctl -u auttar -n 40 --no-pager`. The model and index must be
 reachable from the instance. Check credentials in the protected configuration.
@@ -314,6 +341,7 @@ PUBLIC_IP='YOUR_ELASTIC_OR_PUBLIC_IP'
 CERT_EMAIL='YOUR_TEAM_LEADER_EMAIL'
 sudo /snap/bin/certbot certonly --non-interactive --agree-tos --email "$CERT_EMAIL" --preferred-profile shortlived --webroot --webroot-path /var/www/letsencrypt --ip-address "$PUBLIC_IP" --cert-name auttar --deploy-hook "systemctl reload nginx"
 sudo install -m 644 /opt/auttar/deploy/nginx-api.inc /etc/nginx/auttar-api.inc
+sudo install -m 644 /opt/auttar/deploy/nginx-admin-headers.inc /etc/nginx/auttar-admin-headers.inc
 sed "s/__PUBLIC_IP__/$PUBLIC_IP/g" /opt/auttar/deploy/nginx-https.conf | sudo tee /etc/nginx/sites-available/auttar >/dev/null
 sudo nginx -t
 sudo systemctl reload nginx
@@ -329,17 +357,23 @@ the unencrypted API to public users. Keep port 80 for ACME and redirects.
 
 ## 7. Verify and submit
 
-From your own Windows browser open `https://YOUR_IP/` for the main chat and
-`https://YOUR_IP/widget/` for the widget. In PowerShell:
+From your own Windows browser open `https://YOUR_IP/` for the main chat,
+`https://YOUR_IP/widget/` for the widget and `https://YOUR_IP/admin/` for the
+admin portal. Sign in with the account created in step 5, check that the
+header shows the connected state and that System Health reports the backend.
+Starting a benchmark run with the OpenAI provider sends billed requests, one per
+case, so start one only when the team has agreed to the cost. In PowerShell:
 
 ```powershell
 curl.exe -i "https://$ServerIp/v1/health"
 curl.exe -i "https://$ServerIp/v1/speech/config"
+curl.exe -I "https://$ServerIp/admin/"
 .\.venv\Scripts\python.exe -B -m scripts.smoke_deployment --url "https://$ServerIp" --users 1
 .\.venv\Scripts\python.exe -B -m scripts.smoke_deployment --url "https://$ServerIp" --users 3
 ```
 
-Allow at least one minute between bursts to let rate limits recover. Then run
+The admin response should be 200 with `Cache-Control: no-store` and a
+`Content-Security-Policy` header. Allow at least one minute between bursts to let rate limits recover. Then run
 `--users 6` to verify graceful throttling. The gateway allows three concurrent
 chat/speech requests per client IP and twelve globally, with small per-IP and
 global request-rate budgets. A 429 response during the stress burst is expected
@@ -350,8 +384,9 @@ two browser profiles that chats are isolated. Ask a KYC question and then
 Record architecture, the two public URLs, actual evaluation scores and latency.
 
 Use [the 50-question manual evaluation sheet](Test_docs/AUTTAR_MANUAL_EVAL_50.csv)
-and [scoring instructions](Test_docs/MANUAL_EVAL_METHOD.md). Do not report
-the slide's targets as measured results.
+and [scoring instructions](Test_docs/MANUAL_EVAL_METHOD.md), or run the same
+sheet with its labelled supplement from the admin portal's Benchmark page and
+rate the answers there. Do not report the slide's targets as measured results.
 
 ## 8. Production readiness against brief C
 
@@ -369,8 +404,9 @@ the slide's targets as measured results.
 | Cost | Budget estimates and measured latency script | Per-request provider usage accounting, quota alarms, autoscaling cost policies |
 
 Today EC2 is intentionally kept to one instance for cost and time. Do not
-claim horizontal scaling, automatic daily refresh, an operational admin
-console or HA has already been deployed. The published source archive can be
+claim horizontal scaling, automatic daily refresh, admin-triggered corpus
+refresh or HA has already been deployed. The admin portal monitors traffic and
+runs benchmarks; it cannot change the corpus or the answer pipeline. The published source archive can be
 restored without customer chat data. Before any refresh, verify authorized
 scope, run crawler/report/publish on the authorized ingestion machine, and
 schedule a controlled release update with matching snapshot and publication

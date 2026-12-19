@@ -102,3 +102,5 @@ def install_speech(app, *, fixture=False, settings=None, transcribe=None):
                 return error(code, {'speech_unavailable': 503, 'rate_limited': 429}.get(code, 502))
             finally:
                 audio.clear()
+
+    return enabled

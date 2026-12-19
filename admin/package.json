@@ -1,0 +1,12 @@
+{
+  "name": "auttar-admin",
+  "private": true,
+  "type": "module",
+  "description": "AUttar admin portal and live evaluation dashboard. Reuses the widget's installed Vite, Vitest and TypeScript.",
+  "scripts": {
+    "dev": "node ../widget/node_modules/vite/bin/vite.js --host 127.0.0.1 --port 5175 --strictPort",
+    "build": "node ../widget/node_modules/vite/bin/vite.js build",
+    "test": "node ../widget/node_modules/vitest/vitest.mjs run",
+    "typecheck": "node ../widget/node_modules/typescript/bin/tsc --noEmit -p ."
+  }
+}

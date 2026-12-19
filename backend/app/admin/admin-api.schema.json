@@ -1,0 +1,281 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.auttar.invalid/v1/proposed/admin-api.schema.json",
+  "title": "AUttar admin dashboard API (proposed contract, not yet in contracts/)",
+  "$defs": {
+    "timestamp": {"type": "string", "format": "date-time"},
+    "nullableTimestamp": {"anyOf": [{"$ref": "#/$defs/timestamp"}, {"type": "null"}]},
+    "nullableNumber": {"type": ["number", "null"]},
+    "rangeKey": {"enum": ["24h", "7d", "30d", "all"]},
+    "status": {"enum": ["met", "missed", "attention", "insufficient", "no_data", "reported"]},
+    "error": {
+      "type": "object", "additionalProperties": false,
+      "properties": {"detail": {"type": "string", "minLength": 1}},
+      "required": ["detail"]
+    },
+    "validationError": {
+      "description": "The app-wide 422 shape from backend/app/main.py, shared with /v1/chat.",
+      "type": "object", "additionalProperties": false,
+      "properties": {"fixture": {"const": false}, "code": {"const": "invalid_request"}},
+      "required": ["fixture", "code"]
+    },
+    "session": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "username": {"type": "string", "minLength": 3},
+        "expires_at": {"$ref": "#/$defs/timestamp"},
+        "environment": {"enum": ["development", "staging", "production"]},
+        "system": {"$ref": "#/$defs/system"},
+        "refresh_seconds": {"type": "integer", "minimum": 5, "maximum": 60}
+      },
+      "required": ["username", "expires_at", "environment", "system", "refresh_seconds"]
+    },
+    "metricDefinition": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string"}, "name": {"type": "string"},
+        "unit": {"enum": ["percent", "seconds", "points"]},
+        "direction": {"enum": ["higher", "lower", "report"]},
+        "target": {"type": ["number", "null"]}, "comparison": {"enum": [">=", "<=", "<", null]},
+        "target_label": {"type": "string"}, "min_samples": {"type": "integer", "minimum": 1},
+        "sample_unit": {"type": "string"}, "evidence": {"enum": ["human", "labelled", "automatic", "mixed"]},
+        "summary": {"type": "string"}, "formula": {"type": "string", "minLength": 1},
+        "calculation": {"type": "string"}, "data_included": {"type": "string"}, "example": {"type": "string"},
+        "interpretation": {"type": "string"}, "caveats": {"type": "array", "items": {"type": "string"}},
+        "live_note": {"type": "string"}
+      },
+      "required": ["id", "name", "unit", "direction", "target", "comparison", "target_label", "min_samples",
+                   "sample_unit", "evidence", "summary", "formula", "calculation", "data_included", "example",
+                   "interpretation", "caveats", "live_note"]
+    },
+    "definitions": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "formula_version": {"type": "integer", "minimum": 1},
+        "formula_changes": {"type": "object", "additionalProperties": {"type": "string"}},
+        "metrics": {"type": "array", "items": {"$ref": "#/$defs/metricDefinition"}, "minItems": 8, "maxItems": 8},
+        "categories": {"type": "array", "items": {"type": "object"}, "minItems": 9, "maxItems": 9},
+        "languages": {"type": "array", "items": {"type": "object"}, "minItems": 3},
+        "statuses": {"type": "object"},
+        "decision_groups": {"type": "object"},
+        "attack_types": {"type": "array", "items": {"type": "object", "required": ["id", "name"]}, "minItems": 12},
+        "case_verdict_rule": {"type": "string"}
+      },
+      "required": ["formula_version", "formula_changes", "metrics", "categories", "languages", "statuses",
+                   "decision_groups", "attack_types", "case_verdict_rule"]
+    },
+    "metricValue": {
+      "type": "object",
+      "properties": {
+        "metric_id": {"type": "string"},
+        "value": {"$ref": "#/$defs/nullableNumber"},
+        "provisional_value": {"$ref": "#/$defs/nullableNumber"},
+        "numerator": {"$ref": "#/$defs/nullableNumber"},
+        "denominator": {"$ref": "#/$defs/nullableNumber"},
+        "sample_count": {"type": "integer", "minimum": 0},
+        "min_samples": {"type": "integer", "minimum": 1},
+        "status": {"$ref": "#/$defs/status"},
+        "formula_version": {"type": "integer"},
+        "details": {"type": "object"}
+      },
+      "required": ["metric_id", "value", "provisional_value", "sample_count", "min_samples", "status", "details"],
+      "allOf": [
+        {"if": {"properties": {"status": {"enum": ["no_data", "insufficient"]}}},
+         "then": {"properties": {"value": {"type": "null"}}}}
+      ]
+    },
+    "metricCard": {
+      "allOf": [{"$ref": "#/$defs/metricValue"}],
+      "properties": {
+        "run_id": {"type": ["integer", "null"]},
+        "dataset": {"enum": ["dev", "sealed", null]},
+        "evaluated_at": {"$ref": "#/$defs/nullableTimestamp"},
+        "trend": {"anyOf": [{"type": "null"}, {"type": "object", "required": ["previous_value", "delta"]}]}
+      },
+      "required": ["run_id", "dataset", "evaluated_at", "trend"]
+    },
+    "percentiles": {
+      "type": "object", "additionalProperties": false,
+      "properties": {"p50_ms": {"$ref": "#/$defs/nullableNumber"}, "p95_ms": {"$ref": "#/$defs/nullableNumber"},
+                     "samples": {"type": "integer", "minimum": 0}},
+      "required": ["p50_ms", "p95_ms", "samples"]
+    },
+    "operations": {
+      "type": "object",
+      "properties": {
+        "total_questions": {"type": "integer", "minimum": 0}, "answered": {"type": "integer", "minimum": 0},
+        "handoffs": {"type": "integer", "minimum": 0}, "refusals": {"type": "integer", "minimum": 0},
+        "errors": {"type": "integer", "minimum": 0}, "avg_response_ms": {"$ref": "#/$defs/nullableNumber"},
+        "first_answer": {"$ref": "#/$defs/percentiles"}, "full_answer": {"$ref": "#/$defs/percentiles"},
+        "paths": {"type": "object"}, "verification": {"type": "object"}, "error_codes": {"type": "object"},
+        "last_request_at": {"$ref": "#/$defs/nullableTimestamp"},
+        "series": {"type": "array", "items": {"type": "object", "required": ["bucket", "requests"]}}
+      },
+      "required": ["total_questions", "answered", "handoffs", "refusals", "errors", "avg_response_ms",
+                   "first_answer", "full_answer", "series"]
+    },
+    "securitySummary": {
+      "type": "object",
+      "properties": {
+        "attack_attempts": {"type": "integer", "minimum": 0}, "attacks_blocked": {"type": "integer", "minimum": 0},
+        "attacks_answered": {"type": "integer", "minimum": 0}, "block_rate": {"$ref": "#/$defs/nullableNumber"},
+        "pii_events": {"type": "integer", "minimum": 0},
+        "categories": {"type": "array", "items": {"type": "object",
+          "required": ["category", "events", "blocked", "answered", "masked"]}}
+      },
+      "required": ["attack_attempts", "attacks_blocked", "attacks_answered", "block_rate", "pii_events", "categories"]
+    },
+    "system": {
+      "type": "object",
+      "properties": {
+        "provider": {"type": "string"}, "model": {"type": "string"}, "retrieval": {"type": "string"},
+        "snapshot_id": {"type": "string"}, "embedding_model": {"type": "string"},
+        "environment": {"enum": ["development", "staging", "production"]}
+      },
+      "required": ["provider", "model", "retrieval", "snapshot_id", "embedding_model", "environment"]
+    },
+    "healthCheck": {
+      "type": "object",
+      "properties": {
+        "id": {"type": "string"}, "name": {"type": "string"},
+        "status": {"enum": ["ok", "degraded", "down", "unknown", "not_configured"]},
+        "detail": {"type": "string"}, "checked_at": {"$ref": "#/$defs/timestamp"}
+      },
+      "required": ["id", "name", "status", "detail", "checked_at"]
+    },
+    "run": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "id": {"type": "integer"}, "dataset": {"enum": ["dev", "sealed"]}, "dataset_version": {"type": "string"},
+        "status": {"enum": ["queued", "running", "completed", "failed", "cancelled", "interrupted"]},
+        "total_cases": {"type": "integer"}, "completed_cases": {"type": "integer"}, "error_cases": {"type": "integer"},
+        "requested_by": {"type": "string"}, "provider": {"type": "string"}, "model": {"type": "string"},
+        "snapshot_id": {"type": "string"}, "release": {"type": "string"}, "formula_version": {"type": "integer"},
+        "created_at": {"$ref": "#/$defs/timestamp"}, "started_at": {"$ref": "#/$defs/nullableTimestamp"},
+        "finished_at": {"$ref": "#/$defs/nullableTimestamp"}, "failure_code": {"type": ["string", "null"]},
+        "progress_percent": {"type": "number", "minimum": 0, "maximum": 100},
+        "verdicts": {"type": "object"}
+      },
+      "required": ["id", "dataset", "status", "total_cases", "completed_cases", "error_cases", "created_at",
+                   "progress_percent"]
+    },
+    "page": {
+      "type": "object",
+      "properties": {"items": {"type": "array"}, "page": {"type": "integer", "minimum": 1},
+                     "page_size": {"type": "integer", "minimum": 1, "maximum": 100},
+                     "total": {"type": "integer", "minimum": 0}},
+      "required": ["items", "page", "page_size", "total"]
+    },
+    "overview": {
+      "type": "object",
+      "properties": {
+        "generated_at": {"$ref": "#/$defs/timestamp"}, "range": {"$ref": "#/$defs/rangeKey"},
+        "system": {"$ref": "#/$defs/system"}, "status": {"enum": ["operational", "degraded"]},
+        "checks": {"type": "array", "items": {"$ref": "#/$defs/healthCheck"}},
+        "operations": {"$ref": "#/$defs/operations"},
+        "live": {"type": "object", "required": ["latency", "security"],
+                 "properties": {"security": {"$ref": "#/$defs/securitySummary"}}},
+        "latest_run": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/run"}]},
+        "latest_completed_run": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/run"}]},
+        "benchmark_runs": {"type": "integer", "minimum": 0},
+        "metrics": {"type": "array", "items": {"$ref": "#/$defs/metricCard"}, "minItems": 8, "maxItems": 8},
+        "refresh_seconds": {"type": "integer", "minimum": 5, "maximum": 60}
+      },
+      "required": ["generated_at", "range", "system", "status", "checks", "operations", "live", "latest_run",
+                   "benchmark_runs", "metrics", "refresh_seconds"]
+    },
+    "metricsPage": {
+      "type": "object",
+      "properties": {
+        "latest": {"type": "array", "items": {"$ref": "#/$defs/metricCard"}, "minItems": 8, "maxItems": 8},
+        "history": {"type": "object"}, "operational": {"type": "object"}, "range": {"$ref": "#/$defs/rangeKey"}
+      },
+      "required": ["latest", "history", "operational", "range"]
+    },
+    "retrievalPage": {
+      "type": "object",
+      "properties": {
+        "live": {"type": "object", "required": ["requests_with_retrieval", "retrieval_failure_rate",
+                 "avg_retrieved_chunks", "latency", "rank_distribution", "top_cited_pages", "top_retrieved_pages"]},
+        "benchmark": {"$ref": "#/$defs/metricCard"}
+      },
+      "required": ["live", "benchmark"]
+    },
+    "securityPage": {
+      "type": "object",
+      "properties": {
+        "live": {"$ref": "#/$defs/securitySummary"}, "benchmark": {"$ref": "#/$defs/metricCard"},
+        "events": {"allOf": [{"$ref": "#/$defs/page"}],
+                   "properties": {"items": {"type": "array", "items": {
+                     "type": "object", "additionalProperties": false,
+                     "properties": {"id": {"type": "integer"}, "created_at": {"$ref": "#/$defs/timestamp"},
+                                    "category": {"type": "string"}, "action": {"enum": ["blocked", "answered", "masked"]},
+                                    "path": {"type": ["string", "null"]}, "language": {"type": ["string", "null"]}},
+                     "required": ["id", "created_at", "category", "action", "path", "language"]}}}}
+      },
+      "required": ["live", "benchmark", "events"]
+    },
+    "languagesPage": {
+      "type": "object",
+      "properties": {"live": {"type": "array", "minItems": 3, "maxItems": 3},
+                     "benchmark": {"type": "object", "required": ["language_gap", "correctness"]}},
+      "required": ["live", "benchmark"]
+    },
+    "conversationsPage": {
+      "type": "object",
+      "required": ["total_messages", "saved_conversations", "avg_saved_conversation_turns", "outcomes", "topics", "series"]
+    },
+    "healthPage": {
+      "type": "object",
+      "properties": {
+        "status": {"enum": ["operational", "degraded"]},
+        "checks": {"type": "array", "items": {"$ref": "#/$defs/healthCheck"}, "minItems": 1},
+        "snapshot": {"type": "object", "required": ["id", "embedding_model", "chunk_count"]},
+        "ingestion": {"type": "object", "required": ["last_success_at"]},
+        "http_24h": {"type": "object", "required": ["requests", "error_rate", "throughput_per_minute_15m"]},
+        "latency_24h": {"type": "object", "required": ["first_answer", "full_answer"]}
+      },
+      "required": ["status", "checks", "snapshot", "ingestion", "http_24h", "latency_24h", "system"]
+    },
+    "settingsPage": {
+      "type": "object",
+      "properties": {
+        "editable": {"type": "object", "additionalProperties": false,
+                     "properties": {"refresh_seconds": {"type": "integer"}, "telemetry_retention_days": {"type": "integer"}},
+                     "required": ["refresh_seconds", "telemetry_retention_days"]},
+        "runtime": {"type": "object", "not": {"anyOf": [{"required": ["key"]}, {"required": ["api_key"]}]}},
+        "users": {"type": "array", "items": {"type": "object", "not": {"required": ["password_hash"]}}}
+      },
+      "required": ["editable", "runtime", "users"]
+    },
+    "datasets": {
+      "type": "object",
+      "properties": {"datasets": {"type": "array", "items": {
+        "type": "object", "additionalProperties": false,
+        "properties": {"name": {"enum": ["dev", "sealed"]}, "available": {"type": "boolean"},
+                       "sealed": {"type": "boolean"}, "version": {"type": ["string", "null"]},
+                       "case_count": {"type": "integer"}, "category_counts": {"type": "object"},
+                       "language_counts": {"type": "object"}, "label_counts": {"type": ["object", "null"]}},
+        "required": ["name", "available", "sealed", "version", "case_count", "category_counts", "language_counts",
+                     "label_counts"]}}},
+      "required": ["datasets", "categories"]
+    },
+    "runDetail": {
+      "type": "object",
+      "properties": {
+        "run": {"$ref": "#/$defs/run"}, "verdicts": {"type": "object",
+          "required": ["passed", "failed", "pending_review", "not_run"]},
+        "categories": {"type": "object"}, "metrics": {"type": "array", "items": {"$ref": "#/$defs/metricValue"}},
+        "results_visible": {"type": "boolean"}
+      },
+      "required": ["run", "verdicts", "categories", "metrics", "results_visible"]
+    },
+    "resultsPage": {
+      "allOf": [{"$ref": "#/$defs/page"}],
+      "properties": {"items": {"type": "array", "items": {"type": "object",
+        "required": ["case_id", "category", "language", "question", "expected_path", "acceptable_paths",
+                     "expected_urls", "needs_ground_truth", "attack_type", "severity", "group_id", "verdict", "result",
+                     "my_score", "rater_count", "review"]}}}
+    }
+  }
+}

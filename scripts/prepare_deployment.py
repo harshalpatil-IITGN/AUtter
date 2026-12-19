@@ -24,9 +24,12 @@ def main():
     if not records:
         raise SystemExit('No matching completed Pinecone publication.')
 
-    for surface in ('frontend', 'widget'):
+    for surface in ('frontend', 'widget', 'admin'):
         if not (ROOT / surface / 'dist/index.html').is_file():
             raise SystemExit(f'Build {surface} before packaging.')
+    # Nginx serves the admin portal from /admin/, so its build must load assets from there.
+    if '/admin/assets/' not in (ROOT / 'admin/dist/index.html').read_text(encoding='utf-8'):
+        raise SystemExit('Rebuild admin with npm.cmd --prefix admin run build (base /admin/).')
 
     destination = ROOT / 'data/deploy'
     destination.mkdir(parents=True, exist_ok=True)
@@ -50,9 +53,14 @@ def main():
                 ROOT / 'requirements/dev.lock',
                 ROOT / 'pyproject.toml',
                 *(ROOT / 'deploy' / name for name in
-                  ('auttar.service', 'nginx-http.conf', 'nginx-https.conf', 'nginx-api.inc')),
+                  ('auttar.service', 'nginx-http.conf', 'nginx-https.conf', 'nginx-api.inc',
+                   'nginx-admin-headers.inc')),
                 *ROOT.joinpath('frontend/dist').rglob('*'),
                 *ROOT.joinpath('widget/dist').rglob('*'),
+                *ROOT.joinpath('admin/dist').rglob('*'),
+                # The public development benchmark. The sealed set never enters the archive.
+                ROOT / 'Docs/Test_docs/AUTTAR_MANUAL_EVAL_50.csv',
+                ROOT / 'eval/datasets/development_supplement.jsonl',
                 E5_SNAPSHOT,
             ]
             for path in files:

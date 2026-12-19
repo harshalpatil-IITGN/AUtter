@@ -54,6 +54,22 @@ def migrate_history(database: Path):
 RETENTION_DAYS = 90
 
 
+def context_turn(saved_question, answer):
+    """One bounded reference turn from a saved question and its verified answer."""
+    from backend.app.domain.request_policy import early_reason
+    from backend.app.guardrails.mask import mask_question
+
+    question = mask_question(saved_question)
+    if question.sensitive or early_reason(question) or saved_question == '[Sensitive question omitted]':
+        return None
+    claims = []
+    for claim in answer.get('claims', [])[:4]:
+        masked = mask_question(claim['text'])
+        if not masked.sensitive:
+            claims.append(masked.text[:350])
+    return {'question': question.text[:600], 'claims': claims}
+
+
 def now_utc():
     return datetime.now(timezone.utc)
 
@@ -122,9 +138,6 @@ class ChatHistory:
 
     def recent_context(self, owner, session_id):
         """Return bounded, browser-owned context for reference resolution."""
-        from backend.app.guardrails.mask import mask_question
-        from backend.app.domain.request_policy import early_reason
-
         cutoff = (now_utc() - timedelta(minutes=30)).isoformat()
         with self.connection() as db:
             rows = db.execute(
@@ -135,16 +148,9 @@ class ChatHistory:
                 (owner, session_id, cutoff)).fetchall()
         context = []
         for row in reversed(rows):
-            question = mask_question(row['masked_question'])
-            if question.sensitive or early_reason(question) or row['masked_question'] == '[Sensitive question omitted]':
-                continue
-            answer = json.loads(row['verified_answer_json'])
-            claims = []
-            for claim in answer.get('claims', [])[:4]:
-                masked = mask_question(claim['text'])
-                if not masked.sensitive:
-                    claims.append(masked.text[:350])
-            context.append({'question': question.text[:600], 'claims': claims})
+            turn = context_turn(row['masked_question'], json.loads(row['verified_answer_json']))
+            if turn is not None:
+                context.append(turn)
         return context
 
     def delete(self, owner, session_id):

@@ -1,4 +1,4 @@
-﻿# Future live updates
+# Future live updates
 
 This procedure updates multiple source files on the current EC2 instance and both web interfaces. It preserves the live SQLite chat database, the current source snapshot and `/etc/auttar.env`. For a corpus migration, see the final section.
 
@@ -17,6 +17,8 @@ npm.cmd --prefix widget test
 npm.cmd --prefix widget run typecheck
 npm.cmd --prefix frontend run build
 npm.cmd --prefix widget run build -- --base /widget/
+npm.cmd --prefix admin test
+npm.cmd --prefix admin run build
 .\.venv\Scripts\python.exe -B -m scripts.prepare_deployment
 $Release = Get-ChildItem .\data\deploy\auttar-demo-*.zip | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 $Release.FullName
@@ -39,7 +41,7 @@ sha256sum ~/auttar-next.zip
 stage=$(mktemp -d "$HOME/auttar-next.XXXXXX")
 unzip -q ~/auttar-next.zip -d "$stage"
 cd /opt/auttar
-for path in backend/app frontend/dist widget/dist config requirements deploy; do
+for path in backend/app frontend/dist widget/dist admin/dist config requirements deploy; do
     sudo diff -qr --exclude=__pycache__ --exclude='*.pyc' "$path" "$stage/$path"
 done
 sudo diff -q scripts/publish_snapshot.py "$stage/scripts/publish_snapshot.py"
@@ -59,6 +61,7 @@ cd /opt/auttar
 backup=/opt/auttar/backups/release-$(date -u +%Y%m%dT%H%M%SZ)
 sudo install -d -m 700 "$backup"
 sudo cp -a --parents backend/app frontend/dist widget/dist config requirements deploy scripts/publish_snapshot.py pyproject.toml "$backup/"
+[ -d admin/dist ] && sudo cp -a --parents admin/dist "$backup/"
 db_backup=$(sudo -u auttar mktemp /opt/auttar/data/pre-update.XXXXXX.db)
 sudo -u auttar /opt/auttar/.venv/bin/python -c "import sqlite3,sys; s=sqlite3.connect('/opt/auttar/data/auttar.db'); d=sqlite3.connect(sys.argv[1]); s.backup(d); d.close(); s.close()" "$db_backup"
 sudo mv "$db_backup" "$backup/auttar.db"
@@ -66,13 +69,17 @@ sudo chmod 600 "$backup/auttar.db"
 printf '%s\n' "$backup"
 ```
 
-Record the backup path. If any backup command fails, stop and resolve it before deploying. When the snapshot hashes match and you have reviewed the diff, run the following one command at a time. Backend and dependency updates require a short service restart. `--delete` is scoped to packaged backend code in the update commands, so obsolete backend files are removed. For a purely static change, the backend may stay running and only the two dist commands are needed.
+Record the backup path. If any backup command fails, stop and resolve it before deploying. When the snapshot hashes match and you have reviewed the diff, run the following one command at a time. Backend and dependency updates require a short service restart. `--delete` is scoped to packaged backend code in the update commands, so obsolete backend files are removed. For a purely static change, the backend may stay running and only the dist commands are needed. The first release with the admin portal also needs the Nginx `/admin/` location and `auttar-admin-headers.inc` from [AWS_DEPLOYMENT.md](AWS_DEPLOYMENT.md) step 6, and an admin account from step 5.
 
 ```bash
 sudo systemctl stop auttar
 sudo rsync -a --delete "$stage/backend/app/" /opt/auttar/backend/app/
 sudo rsync -a "$stage/frontend/dist/" /opt/auttar/frontend/dist/
 sudo rsync -a "$stage/widget/dist/" /opt/auttar/widget/dist/
+sudo install -d -m 755 /opt/auttar/admin/dist /opt/auttar/eval/datasets /opt/auttar/Docs/Test_docs
+sudo rsync -a "$stage/admin/dist/" /opt/auttar/admin/dist/
+sudo install -m 644 "$stage/eval/datasets/development_supplement.jsonl" /opt/auttar/eval/datasets/development_supplement.jsonl
+sudo install -m 644 "$stage/Docs/Test_docs/AUTTAR_MANUAL_EVAL_50.csv" /opt/auttar/Docs/Test_docs/AUTTAR_MANUAL_EVAL_50.csv
 sudo install -m 644 "$stage/config/crawl_scope.yaml" /opt/auttar/config/crawl_scope.yaml
 sudo install -m 644 "$stage/scripts/publish_snapshot.py" /opt/auttar/scripts/publish_snapshot.py
 sudo install -m 644 "$stage/requirements/dev.lock" /opt/auttar/requirements/dev.lock
@@ -88,7 +95,7 @@ The static build commands copy new assets without deleting old hashed assets, al
 
 ## 3. Verify the update
 
-From your PC open https://13.127.175.156/ and https://13.127.175.156/widget/. Refresh (Ctrl+F5). Ask a public banking question that yields several claims from one source, then one that cites several distinct sources, and inspect links and suggestions. Restore an existing conversation and confirm history still loads. Test a public follow-up and Hindi/Hinglish prompts. Test microphone transcription if voice is enabled. Check failures with `sudo journalctl -u auttar -n 60 --no-pager` on Ubuntu. Keep logs private.
+From your PC open https://13.127.175.156/ and https://13.127.175.156/widget/. Refresh (Ctrl+F5). If the admin portal is installed, sign in at https://13.127.175.156/admin/ and check System Health. Ask a public banking question that yields several claims from one source, then one that cites several distinct sources, and inspect links and suggestions. Restore an existing conversation and confirm history still loads. Test a public follow-up and Hindi/Hinglish prompts. Test microphone transcription if voice is enabled. Check failures with `sudo journalctl -u auttar -n 60 --no-pager` on Ubuntu. Keep logs private.
 
 In Windows PowerShell, optionally run the small concurrent smoke:
 

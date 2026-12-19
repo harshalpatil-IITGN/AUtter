@@ -187,7 +187,7 @@ In a second PowerShell terminal at the repository root:
 npm.cmd --prefix frontend run dev
 ```
 
-Open http://127.0.0.1:5174. For the popup demo use:
+Open http://127.0.0.1:5174. The same server serves the admin portal at http://127.0.0.1:5174/admin/ (see admin/README.md). For the popup demo use:
 
 ```powershell
 npm.cmd --prefix widget run dev -- --mode local-api
